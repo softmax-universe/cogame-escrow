@@ -752,6 +752,9 @@ proc requestFor(client: LlmClient, sim: Sim, system, user: string, slot: int):
     body["model"] = %client.model
     if client.model == "anthropic/claude-haiku-5.5":
       body["thinking"] = %*{"type": "disabled"}
+      body["system"] = %(system & "\nReturn compact JSON on one line. Encode line breaks inside the offer " &
+        "as JSON escapes. End the response after the closing brace.")
+      body["stop_sequences"] = %*["\n"]
       let gift = %*{"type": "object", "additionalProperties": false, "required": ["to", "n", "good"],
         "properties": {"to": {"type": ["string", "integer"]}, "n": {"type": "integer"}, "good": {"type": "string"}}}
       let fields = %*{"notes": {"type": "string", "maxLength": MaxNotesLen}, "give": {"type": "array", "maxItems": MaxGives, "items": gift}}
