@@ -589,11 +589,11 @@ proc userPrompt*(sim: Sim, seat: int, prompt: string): string =
     let example = $(%*{"offer": ["OFFER " & sim.names[(seat+1) mod Seats],
       "LOCK 1 ORE", "ASK 1 GRAIN", "DUE " & $(sim.turn + 1), "IF ALWAYS",
       "THEN SWAP", "ELSE KEEP"].join("\n")})
-    result.add(" To post an offer, use one seven-line contract string. " &
+    result.add(" To post an offer, use one seven-line contract string, with JSON-escaped newlines between clauses. " &
       "Choose terms you can fund after gifts and signings. Example:\n```json\n" &
       example & "\n```")
   else:
-    result.add(" This is the final turn. No new offer can settle.")
+    result.add(" This is the final turn. Omit the offer field. No new offer can settle.")
 
 # ---- Anthropic / Bedrock transport ------------------------------------------
 
@@ -732,7 +732,7 @@ proc extractJsonObject*(text: string): JsonNode =
     raise newException(EscrowError,
       "expected a single JSON object: " & replyPreview(text))
 
-proc requestFor(client: LlmClient, sim: Sim, system, user: string, slot: int):
+proc requestFor(client: LlmClient, system, user: string, slot: int):
     tuple[url: string, headers: HttpHeaders, body: string] =
   var body = %*{
     "max_tokens": client.maxOutputTokens,
@@ -753,28 +753,8 @@ proc requestFor(client: LlmClient, sim: Sim, system, user: string, slot: int):
     if client.model == "anthropic/claude-haiku-5.5":
       body["thinking"] = %*{"type": "disabled"}
       body["system"] = %(system & "\nReturn compact JSON on one line. Encode line breaks inside the offer " &
-        "as JSON escapes. End the response after the closing brace.")
-      body["stop_sequences"] = %*["\n"]
-      let gift = %*{"type": "object", "additionalProperties": false, "required": ["to", "n", "good"],
-        "properties": {"to": {"type": ["string", "integer"]}, "n": {"type": "integer"}, "good": {"type": "string"}}}
-      let fields = %*{"notes": {"type": "string", "maxLength": MaxNotesLen}, "give": {"type": "array", "maxItems": MaxGives, "items": gift}}
-      if sim.config.talk: fields["say"] = %*{"type": "string", "maxLength": MaxSayLen}
-      if sim.turn + 1 < sim.config.turns:
-        var dueTurns: seq[string]
-        for due in sim.turn + 1 .. min(sim.config.turns - 1, sim.turn + DueWindow):
-          dueTurns.add($due)
-        let payout = "(SWAP|KEEP|PROPOSER|ACCEPTOR)"
-        let pattern = "^OFFER [^\n]+\nLOCK [^\n]+\nASK [^\n]+\nDUE (" & dueTurns.join("|") &
-          ")\nIF [^\n]+\nTHEN " & payout & "\nELSE " & payout & "$"
-        fields["offer"] = %*{"type": "string", "maxLength": MaxOfferChars, "pattern": pattern}
-      var signable: seq[string]
-      for contract in sim.contracts:
-        if contract.status == csOffered and contract.acceptor == slot and contract.postedTurn == sim.turn - 1:
-          signable.add(contract.id)
-      if signable.len > 0:
-        fields["sign"] = %*{"type": "array", "maxItems": MaxSigns, "items": {"type": "string", "enum": signable}}
-      body["output_config"] = %*{"format": {"type": "json_schema", "schema": {
-        "type": "object", "additionalProperties": false, "properties": fields}}}
+        "as JSON escapes. Keep private notes to one short sentence. Do calculations privately. " &
+        "End the response after the closing brace.")
     headers["anthropic-version"] = AnthropicVersion
     result.url = client.sidecarEndpoint & "/v1/messages"
   else:
@@ -969,7 +949,7 @@ proc decideAll*(
   for index in open:
     let seat = seats[index]
     let user = sim.userPrompt(seat, prompts[seat])
-    let request = client.requestFor(sim, systemPrompt(sim, seat, selection), user, seat)
+    let request = client.requestFor(systemPrompt(sim, seat, selection), user, seat)
     if seat < captures.len and captures[seat] != nil:
       captures[seat].beginAttempt()
       captures[seat].requested(request.body, request.headers)
