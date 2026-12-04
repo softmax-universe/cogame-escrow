@@ -754,9 +754,16 @@ proc requestFor(client: LlmClient, sim: Sim, system, user: string, slot: int):
       body["thinking"] = %*{"type": "disabled"}
       let gift = %*{"type": "object", "additionalProperties": false, "required": ["to", "n", "good"],
         "properties": {"to": {"type": ["string", "integer"]}, "n": {"type": "integer"}, "good": {"type": "string"}}}
-      let fields = %*{"notes": {"type": "string"}, "give": {"type": "array", "maxItems": MaxGives, "items": gift}}
-      if sim.config.talk: fields["say"] = %*{"type": "string"}
-      if sim.turn + 1 < sim.config.turns: fields["offer"] = %*{"type": "string"}
+      let fields = %*{"notes": {"type": "string", "maxLength": MaxNotesLen}, "give": {"type": "array", "maxItems": MaxGives, "items": gift}}
+      if sim.config.talk: fields["say"] = %*{"type": "string", "maxLength": MaxSayLen}
+      if sim.turn + 1 < sim.config.turns:
+        var dueTurns: seq[string]
+        for due in sim.turn + 1 .. min(sim.config.turns - 1, sim.turn + DueWindow):
+          dueTurns.add($due)
+        let payout = "(SWAP|KEEP|PROPOSER|ACCEPTOR)"
+        let pattern = "^OFFER [^\n]+\nLOCK [^\n]+\nASK [^\n]+\nDUE (" & dueTurns.join("|") &
+          ")\nIF [^\n]+\nTHEN " & payout & "\nELSE " & payout & "$"
+        fields["offer"] = %*{"type": "string", "maxLength": MaxOfferChars, "pattern": pattern}
       var signable: seq[string]
       for contract in sim.contracts:
         if contract.status == csOffered and contract.acceptor == slot and contract.postedTurn == sim.turn - 1:
