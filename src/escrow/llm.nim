@@ -580,7 +580,7 @@ proc userPrompt*(sim: Sim, seat: int, prompt: string): string =
     (if sim.notes[seat].len > 0: sim.notes[seat] else: "(none)") & "\n\n")
   result.add(operatorBlock(prompt))
   result.add("Use just the fields you need: give (list of {to, n, good}), " &
-    "sign (list of affordable contract IDs from SIGNABLE NOW), " &
+    "sign (at most two affordable contract IDs from SIGNABLE NOW), " &
     (if sim.config.talk: "say (public message), " else: "") &
     "and notes (private memory). {} passes.")
   if sim.turn + 1 < sim.config.turns:
@@ -732,7 +732,7 @@ proc extractJsonObject*(text: string): JsonNode =
     raise newException(EscrowError,
       "expected a single JSON object: " & replyPreview(text))
 
-proc requestFor(client: LlmClient, system, user: string, slot: int):
+proc requestFor(client: LlmClient, sim: Sim, system, user: string, slot: int):
     tuple[url: string, headers: HttpHeaders, body: string] =
   var body = %*{
     "max_tokens": client.maxOutputTokens,
@@ -752,6 +752,19 @@ proc requestFor(client: LlmClient, system, user: string, slot: int):
     body["model"] = %client.model
     if client.model == "anthropic/claude-haiku-5.5":
       body["thinking"] = %*{"type": "disabled"}
+      let gift = %*{"type": "object", "additionalProperties": false, "required": ["to", "n", "good"],
+        "properties": {"to": {"type": ["string", "integer"]}, "n": {"type": "integer"}, "good": {"type": "string"}}}
+      let fields = %*{"notes": {"type": "string"}, "give": {"type": "array", "maxItems": MaxGives, "items": gift}}
+      if sim.config.talk: fields["say"] = %*{"type": "string"}
+      if sim.turn + 1 < sim.config.turns: fields["offer"] = %*{"type": "string"}
+      var signable: seq[string]
+      for contract in sim.contracts:
+        if contract.status == csOffered and contract.acceptor == slot and contract.postedTurn == sim.turn - 1:
+          signable.add(contract.id)
+      if signable.len > 0:
+        fields["sign"] = %*{"type": "array", "maxItems": MaxSigns, "items": {"type": "string", "enum": signable}}
+      body["output_config"] = %*{"format": {"type": "json_schema", "schema": {
+        "type": "object", "additionalProperties": false, "properties": fields}}}
     headers["anthropic-version"] = AnthropicVersion
     result.url = client.sidecarEndpoint & "/v1/messages"
   else:
@@ -946,7 +959,7 @@ proc decideAll*(
   for index in open:
     let seat = seats[index]
     let user = sim.userPrompt(seat, prompts[seat])
-    let request = client.requestFor(systemPrompt(sim, seat, selection), user, seat)
+    let request = client.requestFor(sim, systemPrompt(sim, seat, selection), user, seat)
     if seat < captures.len and captures[seat] != nil:
       captures[seat].beginAttempt()
       captures[seat].requested(request.body, request.headers)
