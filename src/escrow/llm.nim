@@ -584,6 +584,8 @@ proc userPrompt*(sim: Sim, seat: int, prompt: string): string =
     (if sim.config.talk: "say (public message), " else: "") &
     "and notes (private memory). {} passes.")
   if sim.turn + 1 < sim.config.turns:
+    result.add(" Legal DUE turns this turn: " & $(sim.turn + 1) & " through " &
+      $min(sim.turn + DueWindow, sim.config.turns - 1) & " inclusive.")
     let example = $(%*{"offer": ["OFFER " & sim.names[(seat+1) mod Seats],
       "LOCK 1 ORE", "ASK 1 GRAIN", "DUE " & $(sim.turn + 1), "IF ALWAYS",
       "THEN SWAP", "ELSE KEEP"].join("\n")})
